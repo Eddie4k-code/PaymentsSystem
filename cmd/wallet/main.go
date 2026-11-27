@@ -3,16 +3,35 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+
+	if err := godotenv.Load(); err != nil {
+		logger.Info("no .env file loaded", "error", err)
+	}
+
+	addr := envOr("HTTP_ADDR", ":8081")
+	readHeaderTimeout, err := envDuration("READ_HEADER_TIMEOUT", 5*time.Second)
+	if err != nil {
+		logger.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
+	shutdownTimeout, err := envDuration("SHUTDOWN_TIMEOUT", 10*time.Second)
+	if err != nil {
+		logger.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
 
 	mux := http.NewServeMux()
 
@@ -24,9 +43,9 @@ func main() {
 	})
 
 	srv := &http.Server{
-		Addr:              ":8081",
+		Addr:              addr,
 		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: readHeaderTimeout,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -42,7 +61,7 @@ func main() {
 	<-ctx.Done()
 	logger.Info("Wallet service shutting down")
 
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer shutdownCancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -50,4 +69,23 @@ func main() {
 	}
 
 	logger.Info("Wallet service shutdown complete")
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envDuration(key string, fallback time.Duration) (time.Duration, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", key, err)
+	}
+	return d, nil
 }
