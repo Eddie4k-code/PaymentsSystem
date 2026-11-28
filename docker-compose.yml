@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: payments
       POSTGRES_DB: payments
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres:/docker-entrypoint-initdb.d
     ports:
       - 5432:5432
     healthcheck:
