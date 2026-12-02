@@ -11,11 +11,27 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 )
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+
+	dsn := os.Getenv("WALLET_DATABASE_URL")
+
+	if dsn == "" {
+		dsn = "postgresql://payments:payments@localhost:5432/wallet?sslmode=disable"
+	}
+
+	pool, err := pgxpool.New(context.Background(), dsn)
+
+	if err != nil {
+		logger.Error("failed to create pool", "error", err)
+		os.Exit(1)
+	}
+
+	logger.Info("connected to database", "max connections", pool.Config().MaxConns)
 
 	if err := godotenv.Load(); err != nil {
 		logger.Info("no .env file loaded", "error", err)
@@ -39,6 +55,26 @@ func main() {
 		logger.Info("Health Check", "remote", r.RemoteAddr)
 
 		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status": "ok"}`))
+	})
+
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+
+		defer cancel()
+
+		w.Header().Set("Content-Type", "application/json")
+
+		if err := pool.Ping(ctx); err != nil {
+			logger.Warn("not ready: database is unreachable")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status": "unavailable"}`))
+			return
+		}
+
+		logger.Info("ready: database is reachable")
+		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status": "ok"}`))
 	})
 
@@ -69,6 +105,9 @@ func main() {
 	}
 
 	logger.Info("Wallet service shutdown complete")
+
+	pool.Close()
+	logger.Info("database connection closed")
 }
 
 func envOr(key, fallback string) string {
